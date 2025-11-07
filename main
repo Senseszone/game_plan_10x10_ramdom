@@ -1,0 +1,211 @@
+// src/games/GridRandom100.jsx
+import React, { useMemo } from "react";
+
+/** UI-only tlačítko (bez logiky chování) */
+function ButtonCell({
+  id,
+  x,
+  y,
+  size = 166,
+  color = null, // "green" | "red" | "orange" | null
+  onClick,
+  disabled = false,
+}) {
+  const fill =
+    color === "green" ? "#00A499" :
+    color === "red"   ? "#D50032" :
+    color === "orange"? "#F2A900" : "#FFFFFF";
+  return (
+    <button
+      id={`cell-${id}`}
+      onClick={(ev) => onClick?.(id, ev)}
+      disabled={disabled}
+      style={{
+        position: "absolute",
+        left: x, top: y,
+        width: size, height: size,
+        background: fill,
+        border: "7px solid #6CACE4",   // Pantone 284 C
+        borderRadius: 10,
+        cursor: disabled ? "default" : "pointer",
+        userSelect: "none",
+        transition: "background-color 150ms, border-color 150ms",
+        padding: 0,
+      }}
+      aria-label={`random cell ${id}`}
+    />
+  );
+}
+
+function randInt(min, max) {
+  return Math.floor(Math.random() * (max - min + 1)) + min;
+}
+
+function rectsOverlap(a, b) {
+  // a,b: {x,y,w,h} — překryv, pokud se protínají v obou osách
+  return !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
+}
+
+/**
+ * Generuje N náhodně rozmístěných tlačítek (166×166) v ploše 3520×1840
+ * bez vzájemného překryvu, s minimální mezerou GAP_BETWEEN mezi hranami
+ * a odsazením EDGE_PADDING od okraje hrací plochy.
+ */
+function generateRandomLayout({
+  count,
+  playW,
+  playH,
+  cell = 166,
+  gapBetween = 20,
+  edgePadding = 200,
+  maxAttempts = 200000,
+}) {
+  const rects = [];
+  // Inflace o mezeru: mezi hranami chceme min. gapBetween → zvětšíme každý obdélník o gap/2 kolem.
+  const inflate = gapBetween;
+
+  let attempts = 0;
+  while (rects.length < count && attempts < maxAttempts) {
+    attempts++;
+    const x = randInt(edgePadding, playW - edgePadding - cell);
+    const y = randInt(edgePadding, playH - edgePadding - cell);
+
+    const candidate = { x, y, w: cell, h: cell };
+    // Vyhodnocení s inflací (aby zůstala mezera min. gapBetween)
+    const candidateInfl = { x: x - inflate/2, y: y - inflate/2, w: cell + inflate, h: cell + inflate };
+
+    let ok = true;
+    for (let i = 0; i < rects.length; i++) {
+      const r = rects[i];
+      if (rectsOverlap(candidateInfl, r.infl)) { ok = false; break; }
+    }
+    if (ok) {
+      rects.push({ raw: candidate, infl: candidateInfl });
+    }
+  }
+
+  // Fallback: pokud se nepodařilo umístit všechno, postupně sniž mezeru a dopočti
+  let gap = gapBetween;
+  let passes = 0;
+  while (rects.length < count && passes < 4) {
+    passes++;
+    gap = Math.max(6, Math.round(gap * 0.75)); // postupně sniž mezery, ale ne pod 6 px
+    const inflate2 = gap;
+    let innerAttempts = 0;
+    while (rects.length < count && innerAttempts < maxAttempts / 4) {
+      innerAttempts++;
+      const x = randInt(edgePadding, playW - edgePadding - cell);
+      const y = randInt(edgePadding, playH - edgePadding - cell);
+      const candidate = { x, y, w: cell, h: cell };
+      const candidateInfl = { x: x - inflate2/2, y: y - inflate2/2, w: cell + inflate2, h: cell + inflate2 };
+
+      let ok = true;
+      for (let i = 0; i < rects.length; i++) {
+        if (rectsOverlap(candidateInfl, rects[i].infl)) { ok = false; break; }
+      }
+      if (ok) rects.push({ raw: candidate, infl: candidateInfl });
+    }
+  }
+
+  // Výstup ve formě {id,x,y}
+  return rects.slice(0, count).map((r, i) => ({ id: i + 1, x: r.raw.x, y: r.raw.y }));
+}
+
+/** Celá plocha: 4K kontejner + herní pole 3520×1840 + náhodné rozmístění 100 tlačítek */
+export default function GridRandom100({
+  title = "Random 100 (fixed cell)",
+  timeLeftSec = 0,
+  onCellClick,
+  disabled = false,
+  seed, // volitelné: pro deterministické rozmístění, pokud budeš chtít
+}) {
+  // Konstanty layoutu
+  const SCREEN_W = 3840, SCREEN_H = 2160;
+  const MARGIN = 160;               // rámeček po obvodu
+  const PLAY_W = SCREEN_W - 2 * MARGIN; // 3520
+  const PLAY_H = SCREEN_H - 2 * MARGIN; // 1840
+  const COUNT = 100;
+
+  // Náhodné rozmístění (jednorázově na mount/render; pokud chceš stabilní seed, doplň vlastní RNG)
+  const positions = useMemo(() => {
+    return generateRandomLayout({
+      count: COUNT,
+      playW: PLAY_W,
+      playH: PLAY_H,
+      cell: 166,
+      gapBetween: 20,   // cílová mezera mezi hranami
+      edgePadding: 200, // odsazení od hran herní plochy
+      maxAttempts: 200000,
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [PLAY_W, PLAY_H, COUNT, seed]);
+
+  return (
+    <div
+      style={{
+        width: SCREEN_W,
+        height: SCREEN_H,
+        background: "#1A4E8A",
+        color: "#fff",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        overflow: "hidden",
+        fontFamily: "sans-serif",
+      }}
+    >
+      {/* horní okraj */}
+      <div style={{ height: MARGIN }} />
+
+      {/* horní lišta */}
+      <div
+        style={{
+          width: PLAY_W,
+          height: MARGIN,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          padding: "0 40px",
+          boxSizing: "border-box",
+        }}
+      >
+        <div style={{ fontSize: 48, fontWeight: 600 }}>
+          {Math.max(0, Math.floor(timeLeftSec))}s
+        </div>
+        <div style={{ fontSize: 48, fontWeight: 600, textAlign: "center", flex: 1 }}>
+          {title}
+        </div>
+        <div style={{ width: 240 }} />
+      </div>
+
+      {/* herní plocha */}
+      <div
+        style={{
+          width: PLAY_W,
+          height: PLAY_H,
+          background: "#0D2B55",
+          border: "8px solid #6CACE4", // Pantone 284 C
+          borderRadius: 20,
+          position: "relative",
+          boxSizing: "border-box",
+        }}
+      >
+        {positions.map(({ id, x, y }) => (
+          <ButtonCell
+            key={id}
+            id={id}
+            x={x}
+            y={y}
+            size={166}
+            color={null} // UI-only; barvu (stav) dodá chování hry
+            onClick={onCellClick}
+            disabled={disabled}
+          />
+        ))}
+      </div>
+
+      {/* dolní okraj */}
+      <div style={{ height: MARGIN }} />
+    </div>
+  );
+}
